@@ -2255,7 +2255,7 @@ const ENV_AZ=.619;/* acimut del sol dentro del HDRI (u=.5985): se gira el entorn
 const ENV_SHARE=.7,ENVK_C=.375,ENVK_L=.16;/* de dia el HDRI aporta el 70% del relleno; K = intensidad que iguala la luz hemisferica (clasico / lineal) */
 function maxAniso(){return Math.min(8,renderer.capabilities.getMaxAnisotropy())}
 function loadArrayTex(url,layers){
- return new Promise((res,rej)=>{const im=new Image();im.decoding='async';im.onload=()=>res(im);im.onerror=()=>rej(new Error('no carga '+url));im.src=url}).then(im=>{
+ return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';/* en staging los binarios redirigen a raw.githubusercontent: sin CORS el canvas queda bloqueado */im.decoding='async';im.onload=()=>res(im);im.onerror=()=>rej(new Error('no carga '+url));im.src=url}).then(im=>{
   const cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
   const cx=cv.getContext('2d',{willReadFrequently:true});cx.drawImage(im,0,0);
   const t=new THREE.DataArrayTexture(new Uint8Array(cx.getImageData(0,0,im.width,im.height).data.buffer),im.width,im.height/layers,layers);
