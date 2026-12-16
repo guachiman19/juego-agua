@@ -111,6 +111,7 @@
   <button data-q="0">Baja</button>
  </div>
  <label class="tg" title="Iluminación lineal con tone mapping ACES (Three.js r186). Recarga la página y conserva tu mundo."><input id="tFis" type="checkbox"/> Luz física (beta)</label>
+ <label class="tg" title="Rocas, faroles, árboles, arbustos, bambú, pasto y peces modelados en Blender, texturas reales del terreno y luz ambiental de un jardín japonés (HDRI). Recarga la página y conserva tu mundo."><input id="tGfx" type="checkbox" checked/> Gráficas Blender</label>
  <div class="btnrow">
   <button id="bSave">💾 Guardar</button>
   <button id="bLoad">📂 Cargar</button>
@@ -135,9 +136,13 @@
  <div class="cpRow"><button data-c="home" title="Vista inicial (tecla H)" style="width:124px">⌂ Vista inicial</button></div>
  <div class="cpLbl">CÁMARA</div>
 </div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}</script>
 <script type="module">
-/* v14: Three.js r186 como modulo ES (antes r128 global). Los modulos ya son estrictos. */
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js';
+/* v14: Three.js r186 como modulo ES (antes r128 global). Los modulos ya son estrictos.
+   v15: importmap para cargar los addons (GLTFLoader, HDRLoader) bajo demanda. */
+import * as THREE from 'three';
+/* v15: graficas hechas en Blender (modelos GLB horneados, texturas reales del terreno, luz HDRI). ?graficos=clasico las apaga */
+const GFX_ON=!/[?&]graficos=(0|clasico)/i.test(location.search);
 /* Color: por defecto el aspecto clasico (identico a r128). ?color=fisico (boton "Luz fisica") = flujo lineal HDR con ACES, en beta. */
 const LIN=/[?&]color=fisico/i.test(location.search);
 THREE.ColorManagement.enabled=LIN;
@@ -415,13 +420,81 @@ const QS=[{scn:.70,refl:0,refr:.34,bloom:.10,every:3,pr:1,foam:.35,shad:0},
  {scn:.85,refl:.34,refr:.42,bloom:.16,every:3,pr:1.5,foam:.70,shad:1},
  {scn:1,refl:.50,refr:.50,bloom:.25,every:2,pr:2,foam:1,shad:1}];
 let inst={},walls=[];
-let tPos,tNor,tCol,fPos,fAlp,fSize;
+let tPos,tNor,tCol,tBio,fPos,fAlp,fSize;
 let wDatS,wDatF,texSurf,texFlow;
 const RW=512;
 const GLSLN='float h21(vec2 p){p=fract(p*vec2(123.34,345.45));p+=dot(p,p+34.345);return fract(p.x*p.y);}\n'+
 'float vn2(vec2 p){vec2 i=floor(p);vec2 f=fract(p);vec2 u=f*f*(3.-2.*f);\n'+
 ' return mix(mix(h21(i),h21(i+vec2(1.,0.)),u.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),u.x),u.y);}\n'+
 'float fbm2(vec2 p){mat2 R=mat2(.8,-.6,.6,.8);float s=.5*vn2(p);p=R*p*2.13;s+=.25*vn2(p);p=R*p*2.07;s+=.125*vn2(p);p=R*p*1.93;s+=.0625*vn2(p);return s*1.07;}\n';
+/* ---- v15: texturas reales del terreno (Poly Haven CC0, preparadas con Blender) ----
+   Dos atlas verticales de 6 capas: color (1024) y normal+altura (512, RG = normal, B = altura).
+   Capas: 0 pasto y musgo (rocky_terrain_02), 1 arena, 2 nieve, 3 grava, 4 roca con liquen (mossy_rock, triplanar), 5 guijarros (lecho bajo el agua).
+   El color de vertice (bioma pintado, humedad, profundidad) se conserva: la textura aporta el detalle
+   y, segun la capa, parte de su color real ("real"). Mezcla por altura entre capas = transiciones naturales. */
+const TER_AVG=[[.3049,.2993,.1069],[.4908,.4326,.3458],[.4581,.4579,.4634],[.5336,.5212,.4874],[.3837,.3773,.307],[.4237,.3899,.3496]];
+function terPlaceholder(){const t=new THREE.DataArrayTexture(new Uint8Array(4*6).fill(128),1,1,6);t.needsUpdate=true;return t}
+const TER={on:0,c:terPlaceholder(),n:terPlaceholder(),avg:TER_AVG.map(a=>new THREE.Vector3(a[0],a[1],a[2])),
+ real:[.62,.60,.50,.50,.85,.85],rg:[.88,.95,.82,.74,.84,.70],br:[.88,1,1,1,.80,.92]};
+const GLSLTER='uniform float uTerDbg;\nuniform highp sampler2DArray tTerC;\nuniform highp sampler2DArray tTerN;\nuniform float uTerOn;\nuniform vec3 uTerAvg[6];\nuniform float uTerReal[6];\nuniform float uTerRg[6];\nuniform float uTerBr[6];\n'+
+'vec3 terWN;float terRg;\n'+
+'vec4 tc(vec2 u,float L,vec2 dx,vec2 dy){return textureGrad(tTerC,vec3(u,L),dx,dy);}\n'+
+'vec4 tn(vec2 u,float L,vec2 dx,vec2 dy){return textureGrad(tTerN,vec3(u,L),dx,dy);}\n'+
+/* normal de la textura (RG, convencion GL; la fila 0 del atlas queda en v=0, por eso se invierte G) mezclada con la normal del relieve (whiteout) */
+'vec2 tUn(vec3 q,float k){return (q.rg*2.-1.)*vec2(k,-k);}\n'+
+'vec3 tTop(vec3 q,vec3 N0,float k){vec2 t=tUn(q,k);float tz=sqrt(max(1.-dot(t,t),0.));return normalize(vec3(t.x+N0.x,tz*N0.y,t.y+N0.z));}\n'+
+'void terApply(inout vec3 col,float wd){\n'+
+' vec3 N0=normalize(vWN);\n'+
+' float rk=vBio.w;vec3 bs=vBio.xyz;float sm=bs.x+bs.y+bs.z;if(sm>1.){bs/=sm;sm=1.;}\n'+
+' float wP=smoothstep(.02,.30,wd)*(1.-.7*rk);float rest=(1.-rk)*(1.-wP);\n'+
+' float w0=rest*(1.-sm),w1=rest*bs.x,w2=rest*bs.y,w3=rest*bs.z,w4=rk*(1.-.3*wP),w5=wP;\n'+
+' vec2 p=vWP.xz;vec2 dX=dFdx(p),dY=dFdy(p);vec3 dWx=dFdx(vWP),dWy=dFdy(vWP);\n'+
+/* a mas de ~250 u el detalle ya no se ve (solo el promedio del mip): se omiten las lecturas de textura, lo mas caro del terreno */
+' float far=smoothstep(170.,250.,length(vViewPosition));bool doF=far<.999;\n'+
+' vec3 c0=uTerAvg[0],c1=uTerAvg[1],c2=uTerAvg[2],c3=uTerAvg[3],c4=uTerAvg[4],c5=uTerAvg[5];vec3 n0=N0,n1=N0,n2=N0,n3=N0,n4=N0,n5=N0;float h0=.5,h1=.5,h2=.5,h3=.5,h4=.5,h5=.5;\n'+
+' const float E=.002;\n'+
+/* pasto: dos escalas que se alternan con un ruido amplio (sin repeticion visible) y manchas de pasto seco y mas oscuro */
+' if(doF&&w0>E){vec4 a=tc(p/6.,0.,dX/6.,dY/6.),b=tc(p/19.,0.,dX/19.,dY/19.);c0=mix(a.rgb,b.rgb,.25+.4*vn2(p*.07));vec4 q=tn(p/6.,0.,dX/6.,dY/6.);h0=q.b;n0=tTop(q.rgb,N0,1.);}\n'+
+' if(doF&&w1>E){c1=tc(p/5.,1.,dX/5.,dY/5.).rgb;vec4 q=tn(p/5.,1.,dX/5.,dY/5.);h1=q.b;n1=tTop(q.rgb,N0,.8);}\n'+
+' if(doF&&w2>E){c2=tc(p/8.,2.,dX/8.,dY/8.).rgb;vec4 q=tn(p/8.,2.,dX/8.,dY/8.);h2=q.b;n2=tTop(q.rgb,N0,.6);}\n'+
+' if(w3>E){if(doF){c3=tc(p/2.6,3.,dX/2.6,dY/2.6).rgb;vec4 q=tn(p/2.6,3.,dX/2.6,dY/2.6);h3=q.b;n3=tTop(q.rgb,N0,.9);}\n'+
+/* karesansui: surcos de rastrillo ondulados (relieve y sombreado), se desvanecen a lo lejos para no hacer muare */
+'  float gu=vWP.z+1.1*sin(vWP.x*.09)+.5*sin(vWP.x*.23+1.3);const float GS=.42;float ph=gu*6.2832/GS;float gr=.5+.5*cos(ph);\n'+
+'  float dg=-.5*sin(ph)*6.2832/GS;vec2 gg=vec2(.099*cos(vWP.x*.09)+.115*cos(vWP.x*.23+1.3),1.)*dg;\n'+
+'  float fd=1.-smoothstep(28.,80.,length(vViewPosition));\n'+
+'  n3=normalize(n3-vec3(gg.x,0.,gg.y)*.035*fd);c3*=mix(1.,.80+.26*gr,fd);h3=mix(h3,gr,.5*fd);}\n'+
+' if(doF&&w5>E){c5=tc(p/2.4,5.,dX/2.4,dY/2.4).rgb;vec4 q=tn(p/2.4,5.,dX/2.4,dY/2.4);h5=q.b;n5=tTop(q.rgb,N0,1.);}\n'+
+' if(doF&&w4>E){\n'+
+'  vec3 bw=pow(abs(N0),vec3(4.));bw/=bw.x+bw.y+bw.z;const float S=6.,S2=17.;vec3 cc=vec3(0.),nn=vec3(0.);float hh=0.;\n'+
+/* roca vista desde arriba: dos lecturas cercanas giradas y desplazadas que se alternan por manchas (rompe la cuadricula de grietas) + una lejana */
+'  if(bw.y>.02){const mat2 RT=mat2(.8,.6,-.6,.8),RT2=mat2(-.28,.96,-.96,-.28);vec2 p2=RT*p/S2,p3=RT2*p/S+vec2(.37,.61);\n'+
+'   vec4 a=tc(p/S,4.,dX/S,dY/S),a3=tc(p3,4.,RT2*dX/S,RT2*dY/S),a2=tc(p2,4.,RT*dX/S2,RT*dY/S2),q=tn(p/S,4.,dX/S,dY/S);\n'+
+'   float sw=smoothstep(.38,.62,vn2(p*.16+5.));cc+=mix(mix(a.rgb,a3.rgb,sw),a2.rgb,.2+.45*vn2(p*.09+2.))*bw.y;hh+=q.b*bw.y;nn+=tTop(q.rgb,N0,1.1-.5*sw)*bw.y;}\n'+
+'  if(bw.x>.02){vec2 u=vWP.zy/S;vec4 a=tc(u,4.,dWx.zy/S,dWy.zy/S),q=tn(u,4.,dWx.zy/S,dWy.zy/S);cc+=a.rgb*bw.x;hh+=q.b*bw.x;vec2 t=tUn(q.rgb,1.1);float tz=sqrt(max(1.-dot(t,t),0.));nn+=normalize(vec3(tz*N0.x,t.y+N0.y,t.x+N0.z))*bw.x;}\n'+
+'  if(bw.z>.02){vec2 u=vWP.xy/S;vec4 a=tc(u,4.,dWx.xy/S,dWy.xy/S),q=tn(u,4.,dWx.xy/S,dWy.xy/S);cc+=a.rgb*bw.z;hh+=q.b*bw.z;vec2 t=tUn(q.rgb,1.1);float tz=sqrt(max(1.-dot(t,t),0.));nn+=normalize(vec3(t.x+N0.x,t.y+N0.y,tz*N0.z))*bw.z;}\n'+
+'  c4=cc;h4=hh;n4=normalize(nn+vec3(0.,1e-5,0.));}\n'+
+' if(doF&&far>0.){c0=mix(c0,uTerAvg[0],far);c1=mix(c1,uTerAvg[1],far);c2=mix(c2,uTerAvg[2],far);c3=mix(c3,uTerAvg[3],far);c4=mix(c4,uTerAvg[4],far);c5=mix(c5,uTerAvg[5],far);\n'+
+'  n0=normalize(mix(n0,N0,far));n1=normalize(mix(n1,N0,far));n2=normalize(mix(n2,N0,far));n3=normalize(mix(n3,N0,far));n4=normalize(mix(n4,N0,far));n5=normalize(mix(n5,N0,far));}\n'+
+' if(w0>E){c0*=mix(vec3(1.),vec3(1.13,1.05,.74),smoothstep(.55,.82,fbm2(p*.045+3.1)))*mix(1.,.80,smoothstep(.5,.78,fbm2(p*.12+7.3)));}\n'+
+/* mezcla por altura: donde se cruzan dos materiales gana el que sobresale (piedras sobre el pasto, pasto en las grietas) */
+' float s0=w0>E?w0+h0*.6*min(1.,w0*3.):0.,s1=w1>E?w1+h1*.6*min(1.,w1*3.):0.,s2=w2>E?w2+h2*.6*min(1.,w2*3.):0.;\n'+
+' float s3=w3>E?w3+h3*.6*min(1.,w3*3.):0.,s4=w4>E?w4+h4*.6*min(1.,w4*3.):0.,s5=w5>E?w5+h5*.6*min(1.,w5*3.):0.;\n'+
+' float ma=max(max(max(s0,s1),max(s2,s3)),max(s4,s5))-.2;\n'+
+' float b0=max(s0-ma,0.)*step(E,w0),b1=max(s1-ma,0.)*step(E,w1),b2=max(s2-ma,0.)*step(E,w2),b3=max(s3-ma,0.)*step(E,w3),b4=max(s4-ma,0.)*step(E,w4),b5=max(s5-ma,0.)*step(E,w5);\n'+
+' float bt=b0+b1+b2+b3+b4+b5+1e-5;b0/=bt;b1/=bt;b2/=bt;b3/=bt;b4/=bt;b5/=bt;\n'+
+' vec3 C=c0*b0*uTerBr[0]+c1*b1*uTerBr[1]+c2*b2*uTerBr[2]+c3*b3*uTerBr[3]+c4*b4*uTerBr[4]+c5*b5*uTerBr[5];\n'+
+' vec3 A=uTerAvg[0]*b0+uTerAvg[1]*b1+uTerAvg[2]*b2+uTerAvg[3]*b3+uTerAvg[4]*b4+uTerAvg[5]*b5;\n'+
+' float R=uTerReal[0]*b0+uTerReal[1]*b1+uTerReal[2]*b2+uTerReal[3]*b3+uTerReal[4]*b4+uTerReal[5]*b5;\n'+
+' terRg=uTerRg[0]*b0+uTerRg[1]*b1+uTerRg[2]*b2+uTerRg[3]*b3+uTerRg[4]*b4+uTerRg[5]*b5;\n'+
+' terWN=normalize(n0*b0+n1*b1+n2*b2+n3*b3+n4*b4+n5*b5);\n'+
+/* color: "tint" = color del bioma con el relieve de luz de la textura (contraste 1.5) y algo de su matiz (limitado);
+   "real" = color real de la textura llevado a la luminosidad del bioma. R decide la mezcla por capa. */
+' const vec3 LW=vec3(.299,.587,.114);float lV=dot(col,LW),lA=max(dot(A,LW),.03),lC=max(dot(C,LW),.005);\n'+
+' float det=pow(lC/lA,1.5);vec3 chr=clamp((C/lC)/(A/lA),vec3(.65),vec3(1.5));\n'+
+' vec3 tint=col*det*mix(vec3(1.),chr,.45);vec3 real=C*(lV/lA)*pow(lC/lA,.35);\n'+
+' col=mix(tint,real,R)*(.90+.20*fbm2(vWP.xz*.035));\n'+
+' if(uTerDbg>.5){if(uTerDbg<1.5)col=C;else if(uTerDbg<2.5)col=vec3(b0+b1+b2+b3,b4,b5);else if(uTerDbg<3.5)col=N0*.5+.5;else col=pow(abs(N0),vec3(4.))/dot(pow(abs(N0),vec3(4.)),vec3(1.));}\n'+
+'}\n';
 const SUNDIR=new THREE.Vector3(.55,.75,.35).normalize();
 const MAXFOAM=2000;let foam=[];
 /* v14: textura procedural del agua (sin archivos): RG = normales de olas periodicas, B y A = fbm periodico para vetas y espuma */
@@ -507,18 +580,26 @@ function setupScene(){
  tPos=tg.attributes.position.array;tNor=tg.attributes.normal;
  for(let k=0;k<NN;k++){const i=k%N,j=(k/N)|0;tPos[k*3]=(i/(N-1)-.5)*WORLD;tPos[k*3+1]=0;tPos[k*3+2]=(j/(N-1)-.5)*WORLD}
  tCol=new Float32Array(NN*3);tg.setAttribute('color',new THREE.BufferAttribute(tCol,3));
+ /* v15: pesos de material por vertice (arena, nieve, grava, roca) para las texturas reales del terreno */
+ tBio=new Uint8Array(NN*4);tg.setAttribute('aBio',new THREE.BufferAttribute(tBio,4,true));
  const tMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.97,metalness:0});
  tMat.onBeforeCompile=sh=>{
   sh.vertexShader=sh.vertexShader
-   .replace('#include <common>','#include <common>\nvarying vec3 vWP;')
-   .replace('#include <begin_vertex>','#include <begin_vertex>\nvWP=(modelMatrix*vec4(position,1.)).xyz;');
+   .replace('#include <common>','#include <common>\nvarying vec3 vWP;\nattribute vec4 aBio;\nvarying vec4 vBio;\nvarying vec3 vWN;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nvWP=(modelMatrix*vec4(position,1.)).xyz;vBio=aBio;vWN=normalize(mat3(modelMatrix)*objectNormal);');
   sh.uniforms.tFlow={value:texFlow};
   sh.uniforms.uTime={value:0};
   sh.uniforms.uCaus={value:1};
+  sh.uniforms.tTerC={value:TER.c};sh.uniforms.tTerN={value:TER.n};sh.uniforms.uTerOn={value:terOnValue()};
+  sh.uniforms.uTerDbg={value:0};sh.uniforms.uTerBr={value:TER.br};sh.uniforms.uTerAvg={value:TER.avg};sh.uniforms.uTerReal={value:TER.real};sh.uniforms.uTerRg={value:TER.rg};
   sh.fragmentShader=sh.fragmentShader
-   .replace('#include <common>','#include <common>\nvarying vec3 vWP;\nuniform sampler2D tFlow;\nuniform float uTime;\nuniform float uCaus;\n'+GLSLN+GLSLC)
-   .replace('#include <color_fragment>','#include <color_fragment>\n{float g1=fbm2(vWP.xz*1.9);float g2=vn2(vWP.xz*8.3);float g3=vn2(vWP.xz*27.1);diffuseColor.rgb*=.78+.30*g1+.12*g2+.07*g3;\n'+
-    'float wd=texture2D(tFlow,vWP.xz/220.+.5).r*8.;\n'+
+   .replace('#include <common>','#include <common>\nvarying vec3 vWP;\nvarying vec4 vBio;\nvarying vec3 vWN;\nuniform sampler2D tFlow;\nuniform float uTime;\nuniform float uCaus;\n'+GLSLN+GLSLC+GLSLTER)
+   .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nif(uTerOn>.5)roughnessFactor=terRg;')
+   .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nif(uTerOn>.5)normal=normalize((viewMatrix*vec4(terWN,0.)).xyz);')
+   .replace('#include <color_fragment>','#include <color_fragment>\n{float wd=texture2D(tFlow,vWP.xz/220.+.5).r*8.;\n'+
+    'terWN=normalize(vWN);terRg=.97;\n'+
+    'if(uTerOn>.5)terApply(diffuseColor.rgb,wd);\n'+
+    'else{float g1=fbm2(vWP.xz*1.9);float g2=vn2(vWP.xz*8.3);float g3=vn2(vWP.xz*27.1);diffuseColor.rgb*=.78+.30*g1+.12*g2+.07*g3;}\n'+
     'if(wd>.008){\n'+
     ' diffuseColor.rgb*=mix(vec3(1.),vec3(.40,.66,.76),clamp(wd*.85,0.,.80));\n'+
     ' vec2 cp=vWP.xz*.55;\n'+
@@ -780,8 +861,16 @@ function colorRows(j0,j1){
   r+=(C_SA[0]-r)*sh*.5;g+=(C_SA[1]-g)*sh*.5;b+=(C_SA[2]-b)*sh*.5;
   const dk=1/(1+water[k]*.35);
   tCol[k*3]=r*dk;tCol[k*3+1]=g*dk;tCol[k*3+2]=b*dk;
+  /* v15: pesos de textura (arena incluye orillas humedas, nieve incluye la de altura) */
+  const bk=biome[k],o4=k*4;
+  tBio[o4]=Math.max(bk===1?255:0,sh*140)|0;
+  tBio[o4+1]=Math.max(bk===3?255:0,h>52?clamp((h-52)/7,0,1)*clamp(1.5-sl,0,1)*255:0)|0;
+  tBio[o4+2]=bk===4?255:0;
+  tBio[o4+3]=(rk*255)|0;
  }
- terrainMesh.geometry.attributes.color.needsUpdate=true;
+ const ga=terrainMesh.geometry.attributes;
+ ga.color.addUpdateRange(j0*N*3,(j1-j0)*N*3);ga.color.needsUpdate=true;
+ ga.aBio.addUpdateRange(j0*N*4,(j1-j0)*N*4);ga.aBio.needsUpdate=true;
 }
 let colStripe=0;
 const STRIPES=8;
@@ -834,7 +923,9 @@ function renderWaterPasses(){
   texMat.multiply(reflCam.projectionMatrix);
   texMat.multiply(reflCam.matrixWorldInverse);
   renderer.setRenderTarget(reflRT);
+  const tOn=terrainShader&&terrainShader.uniforms.uTerOn;if(tOn)tOn.value=0;/* v15: el reflejo es borroso, no necesita las texturas del terreno */
   renderer.render(scene,reflCam);
+  if(tOn)tOn.value=terOnValue();
  }
  renderer.setRenderTarget(null);
  waterMesh.visible=true;foamPts.visible=true;markerGroup.visible=true;
@@ -884,9 +975,11 @@ function resizePost(w,h){
  reflRT.setSize(S(qs.refl||.04),T(qs.refl||.04));
  refrRT.setSize(S(qs.refr),T(qs.refr));
 }
+function terOnValue(){return TER.on&&P.quality>0?1:0}/* v15: en calidad baja el terreno vuelve al detalle procedural (mucho mas barato) */
 function setQuality(q,fromAuto){
  P.quality=Math.max(0,Math.min(2,q));
  const qs=QS[P.quality];
+ if(terrainShader)terrainShader.uniforms.uTerOn.value=terOnValue();
  renderer.setPixelRatio(Math.min(devicePixelRatio,qs.pr));
  renderer.setSize(innerWidth,innerHeight,false);
  resizePost(innerWidth,innerHeight);
@@ -969,6 +1062,9 @@ function mergeGeo(parts){
 function TM(x,y,z,s,sy){return new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion(),new THREE.Vector3(s,sy||s,s))}
 function TR(x,y,z,rx,rz,s){return new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromEuler(new THREE.Euler(rx,0,rz)),new THREE.Vector3(s,s,s))}
 let objMat=null,grassMesh=null,grassPts=[],lampMesh=null,fishMesh=null,fish=[];
+/* v15: variantes de modelos de Blender por tipo (si cargan reemplazan a la geometria procedural) */
+const instV={};
+function variantOf(o,n){return n<2?0:Math.min(n-1,Math.floor(hash2(o.x*.37+11.3,o.z*.41-7.1)*n))}
 function buildInstances(){
  objMat=linVC(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9}));
  const defs={};
@@ -1139,21 +1235,25 @@ function terrainHeightAt(x,z){
 const _m4=new THREE.Matrix4(),_q=new THREE.Quaternion(),_e=new THREE.Euler(),_v3=new THREE.Vector3(),_s3=new THREE.Vector3();
 function rebuildObjects(){
  const cnt={};for(const t in inst)cnt[t]=0;
+ const cv={};for(const t in instV)cv[t]=instV[t].map(()=>0);
  let lampN=0;
  for(const o of objects){
   const im=inst[o.type];if(!im||cnt[o.type]>=800)continue;
-  const y=terrainHeightAt(o.x,o.z)-0.15;
+  const vs=instV[o.type];
+  const y=terrainHeightAt(o.x,o.z)-(vs&&o.type==='roca'?.32*o.s:.15);/* las rocas de Blender se entierran un poco, como piedras asentadas */
   _e.set(0,o.ry,0);_q.setFromEuler(_e);_v3.set(o.x,y,o.z);_s3.set(o.s,o.s,o.s);
   _m4.compose(_v3,_q,_s3);
-  im.setMatrixAt(cnt[o.type]++,_m4);
+  if(vs){const v=variantOf(o,vs.length);vs[v].setMatrixAt(cv[o.type][v]++,_m4);cnt[o.type]++}
+  else im.setMatrixAt(cnt[o.type]++,_m4);
   if(o.type==='farol'&&lampMesh&&lampN<800){
-   _v3.set(o.x,y+1.62*o.s,o.z);
-   _s3.set(o.s*.6,o.s*.5,o.s*.6);
+   _v3.set(o.x,y+(vs?1.57:1.62)*o.s,o.z);
+   if(vs)_s3.set(o.s*.62,o.s*.46,o.s*.62);else _s3.set(o.s*.6,o.s*.5,o.s*.6);/* toro de Blender: la luz asoma por las cuatro caras de la camara del farol */
    _m4.compose(_v3,_q,_s3);
    lampMesh.setMatrixAt(lampN++,_m4);
   }
  }
- for(const t in inst){inst[t].count=cnt[t];inst[t].instanceMatrix.needsUpdate=true}
+ for(const t in inst){inst[t].count=instV[t]?0:cnt[t];inst[t].instanceMatrix.needsUpdate=true}
+ for(const t in instV)instV[t].forEach((m,i)=>{m.count=cv[t][i];m.instanceMatrix.needsUpdate=true});
  if(lampMesh){lampMesh.count=lampN;lampMesh.instanceMatrix.needsUpdate=true}
 }
 function rebuildMarkers(){
@@ -1999,7 +2099,9 @@ function applyDayTime(){
  sun.intensity=(LIN?LI(sB+hB)-LI(hB):sB)*Math.PI;
  sun.color.setRGB(1,.96-.34*warm,.88-.55*warm,THREE.SRGBColorSpace);
  const NB=LIN?1+NBL*(1-dayF):1;/* de noche la luz de relleno sube en lineal: el pie de ACES aplastaba la escena */
- hemi.intensity=LI(hB)*NB*Math.PI;
+ hemi.intensity=LI(hB)*NB*Math.PI*(envTex?1-ENV_SHARE*dayF:1);
+ /* v15: el HDRI (jardin japones sin el disco solar) aporta de dia la mayor parte del relleno: sombras con color y reflejos reales */
+ if(envTex){scene.environmentRotation.y=ENV_AZ-Math.atan2(SUNDIR.z,SUNDIR.x);scene.environmentIntensity=(LIN?ENVK_L:ENVK_C)*ENV_SHARE*Math.pow(dayF,1.2)}
  moon.intensity=(LIN?LI(mB+hB)-LI(hB):mB)*NB*Math.PI;
  const r=.04+.61*dayF+.28*warm,g=.07+.71*dayF+.05*warm,b=.13+.74*dayF-.10*warm;
  scene.fog.color.setRGB(r,g,b,THREE.SRGBColorSpace);
@@ -2072,6 +2174,14 @@ function bindUI(){
   if(e.target.checked)u.searchParams.set('color','fisico');else u.searchParams.delete('color');
   location.href=u.toString();
  });
+ $('tGfx').checked=GFX_ON;
+ $('tGfx').addEventListener('change',e=>{
+  try{localStorage.setItem('nacimiento_v2',serializeGame());sessionStorage.setItem('nac_restore',String(dayTime));
+   sessionStorage.setItem('nac_msg',e.target.checked?'Gráficas Blender activadas. Tu mundo se mantiene.':'Gráficas clásicas activadas. Tu mundo se mantiene.')}catch(er){}
+  const u=new URL(location.href);
+  if(e.target.checked)u.searchParams.delete('graficos');else u.searchParams.set('graficos','clasico');
+  location.href=u.toString();
+ });
  $('bPhoto').addEventListener('click',photoMode);
  window.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();doUndo();return}
@@ -2139,18 +2249,116 @@ function loop(){
  renderFrame();
  frame++;
 }
+/* ================= v15: GRÁFICAS DE BLENDER (carga progresiva, el juego arranca sin esperar) ================= */
+const GFX={ter:false,env:false,models:0,err:[],ms:0};let envTex=null;
+const ENV_AZ=.619;/* acimut del sol dentro del HDRI (u=.5985): se gira el entorno para que coincida con el sol del juego */
+const ENV_SHARE=.7,ENVK_C=.375,ENVK_L=.16;/* de dia el HDRI aporta el 70% del relleno; K = intensidad que iguala la luz hemisferica (clasico / lineal) */
+function maxAniso(){return Math.min(8,renderer.capabilities.getMaxAnisotropy())}
+function loadArrayTex(url,layers){
+ return new Promise((res,rej)=>{const im=new Image();im.decoding='async';im.onload=()=>res(im);im.onerror=()=>rej(new Error('no carga '+url));im.src=url}).then(im=>{
+  const cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
+  const cx=cv.getContext('2d',{willReadFrequently:true});cx.drawImage(im,0,0);
+  const t=new THREE.DataArrayTexture(new Uint8Array(cx.getImageData(0,0,im.width,im.height).data.buffer),im.width,im.height/layers,layers);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps=true;t.anisotropy=maxAniso();t.colorSpace=THREE.NoColorSpace;t.needsUpdate=true;
+  return t;
+ });
+}
+async function loadTerrainTextures(){
+ const [c,n]=await Promise.all([loadArrayTex('assets/texturas/terreno_color.webp',6),loadArrayTex('assets/texturas/terreno_normal.webp',6)]);
+ TER.c=c;TER.n=n;TER.on=1;
+ if(terrainShader){terrainShader.uniforms.tTerC.value=c;terrainShader.uniforms.tTerN.value=n;terrainShader.uniforms.uTerOn.value=terOnValue()}
+ GFX.ter=true;
+}
+async function loadEnv(){
+ const {HDRLoader}=await import('three/addons/loaders/HDRLoader.js');
+ const hdr=await new HDRLoader().loadAsync('assets/hdri/jardin_512.hdr');
+ hdr.mapping=THREE.EquirectangularReflectionMapping;
+ const pm=new THREE.PMREMGenerator(renderer);
+ envTex=pm.fromEquirectangular(hdr).texture;hdr.dispose();pm.dispose();
+ scene.environment=envTex;GFX.env=true;applyDayTime();
+}
+/* modelos horneados en Blender: varias variantes por tipo, se reparten por posicion */
+const GLB={roca:['roca_1','roca_2','roca_3','roca_4'],farol:['toro'],arbusto:['arbusto_1','arbusto_2','helecho_1'],
+ pino:['pino_1','pino_2'],cerezo:['cerezo_1','cerezo_2'],bambu:['bambu_1']};
+/* follaje: tarjetas con recorte alfa. Al alejarse, el alfa se refuerza por nivel de mip (si no, las copas se "deshojan" a lo lejos);
+   noFlip: las tarjetas traen normales esfericas desde el centro de la copa y no se invierten en la cara trasera */
+function foliagePatch(m,noFlip){
+ m.onBeforeCompile=sh=>{
+  sh.fragmentShader=sh.fragmentShader.replace('#include <alphatest_fragment>',
+   '{vec2 tg=vec2(1024.);float lod=log2(max(max(length(dFdx(vMapUv*tg)),length(dFdy(vMapUv*tg))),1.));diffuseColor.a*=1.+lod*.28;}\n#include <alphatest_fragment>');
+  if(noFlip)sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','#undef DOUBLE_SIDED\n#include <normal_fragment_begin>\n#define DOUBLE_SIDED');
+ };
+ m.customProgramCacheKey=()=>'follaje'+(noFlip?1:0);
+ return m;
+}
+/* atlas de vegetacion compartido por todos los modelos de follaje (una sola textura en la GPU) */
+let vegMatP=null;
+function vegMaterial(){
+ if(vegMatP)return vegMatP;
+ const url='assets/modelos/vegetacion.webp';
+ vegMatP=(typeof createImageBitmap!=='undefined'?new THREE.ImageBitmapLoader().loadAsync(url).then(b=>new THREE.Texture(b)):new THREE.TextureLoader().loadAsync(url)).then(t=>{
+  t.flipY=false;t.colorSpace=LIN?THREE.SRGBColorSpace:THREE.NoColorSpace;t.anisotropy=maxAniso();t.needsUpdate=true;
+  return foliagePatch(new THREE.MeshStandardMaterial({map:t,vertexColors:true,alphaTest:.5,side:THREE.DoubleSide,roughness:.82,metalness:0}),true);
+ });
+ return vegMatP;
+}
+function fixGlbMat(m){
+ if(m.map)m.map.colorSpace=LIN?THREE.SRGBColorSpace:THREE.NoColorSpace;/* clasico: el color se usa tal cual, como los colores de vertice */
+ for(const k of ['map','normalMap','roughnessMap','metalnessMap'])if(m[k]){m[k].anisotropy=maxAniso();m[k].needsUpdate=true}
+ if(m.transparent||m.alphaTest>0){m.transparent=false;m.depthWrite=true;m.alphaTest=.5;m.side=THREE.DoubleSide;foliagePatch(m,false)}/* hojas: recorte alfa (sin orden de transparencias y con sombra correcta) */
+ m.metalness=0;m.needsUpdate=true;
+ return m;
+}
+async function loadModels(){
+ const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+ const ld=new GLTFLoader();
+ const get=async name=>{
+  const g=await ld.loadAsync('assets/modelos/'+name+'.glb');g.scene.updateMatrixWorld(true);
+  let mesh=null;g.scene.traverse(o=>{if(o.isMesh&&!mesh)mesh=o});
+  if(!mesh)throw new Error('sin malla: '+name);
+  const mat=/^vegetacion/.test(mesh.material.name)?await vegMaterial():fixGlbMat(mesh.material);
+  return {geo:mesh.geometry.clone().applyMatrix4(mesh.matrixWorld),mat};
+ };
+ const jobs=Object.keys(GLB).map(t=>Promise.all(GLB[t].map(get)).then(list=>{
+  instV[t]=list.map(({geo,mat})=>{const im=new THREE.InstancedMesh(geo,mat,800);im.count=0;im.castShadow=true;im.receiveShadow=true;im.frustumCulled=false;im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(im);return im});
+  GFX.models++;rebuildObjects();
+ }));
+ jobs.push(get('koi').then(({geo,mat})=>{if(fishMesh){fishMesh.geometry=geo;fishMesh.material=mat}GFX.models++}));
+ jobs.push(get('pasto').then(({geo,mat})=>{
+  /* el pasto comparte el atlas pero con un tono mas verde y oscuro, para que asiente sobre el prado */
+  const gm=foliagePatch(new THREE.MeshStandardMaterial({map:mat.map,vertexColors:true,alphaTest:.5,side:THREE.DoubleSide,roughness:.9,metalness:0,color:new THREE.Color().setRGB(.74,.92,.55,THREE.SRGBColorSpace)}),true);
+  if(grassMesh){grassMesh.geometry=geo;grassMesh.material=gm}GFX.models++}));
+ const r=await Promise.allSettled(jobs);
+ r.forEach(x=>{if(x.status==='rejected')GFX.err.push(String(x.reason&&x.reason.message||x.reason))});
+}
+function loadGfx(){
+ if(!GFX_ON)return;
+ const t0=performance.now(),st=document.getElementById('stVer'),base=st.textContent;
+ st.textContent=base+' · gráficas Blender (cargando)';
+ Promise.allSettled([loadTerrainTextures(),loadEnv(),loadModels()]).then(r=>{
+  r.forEach(x=>{if(x.status==='rejected')GFX.err.push(String(x.reason&&x.reason.message||x.reason))});
+  GFX.ms=Math.round(performance.now()-t0);
+  /* con texturas reales se baja la saturacion del revelado clasico (1.16 era para los colores planos) */
+  if(!LIN&&matComp&&GFX.ter)matComp.uniforms.uSat.value=1.06;
+  st.textContent=base+(GFX.err.length?' · gráficas Blender (parcial)':' · gráficas Blender');
+  if(GFX.err.length)console.info('gráficas Blender, sin cargar:',GFX.err.join(' | '));
+ });
+}
 setupScene();
 applyPreset('montana');
 bindUI();
 setQuality(P.quality);
 /* al cambiar el modo de luz se recarga: recuperar el mundo y la hora */
 try{const rh=sessionStorage.getItem('nac_restore');if(rh!==null){sessionStorage.removeItem('nac_restore');const sv=localStorage.getItem('nacimiento_v2');
- if(sv&&restoreGame(JSON.parse(sv)))document.getElementById('hint').textContent=LIN?'Luz física activada. Tu mundo se mantiene.':'Luz clásica activada. Tu mundo se mantiene.';
+ const msg=sessionStorage.getItem('nac_msg');sessionStorage.removeItem('nac_msg');
+ if(sv&&restoreGame(JSON.parse(sv)))document.getElementById('hint').textContent=msg||(LIN?'Luz física activada. Tu mundo se mantiene.':'Luz clásica activada. Tu mundo se mantiene.');
  dayTime=+rh||dayTime;document.getElementById('sHour').value=Math.round(dayTime*240);document.getElementById('vHour').textContent=Math.floor(dayTime*24)+'h';applyDayTime()}}catch(e){}
 document.getElementById('stVer').textContent='three r'+THREE.REVISION+(LIN?' · luz física':'');
+loadGfx();
 /* ganchos para pruebas automaticas (solo con ?debug) */
 if(/[?&]debug/.test(location.search))window.__nac={camG,cam,P,water,terrain,spd,wet,vX,vY,get sources(){return sources},get objects(){return objects},applyPreset,onWorldRebuilt,setQuality,camHome,photoMode,renderFrame,simStep,terrainHeightAt,
- setHour:h=>{dayTime=h/24;applyDayTime()},get frame(){return frame},get foamN(){return foam.length},renderer,scene,THREE,LIN,sun,hemi,moon,get sceneRT(){return sceneRT},matComp};
+ setHour:h=>{dayTime=h/24;applyDayTime()},get frame(){return frame},get foamN(){return foam.length},renderer,scene,THREE,LIN,sun,hemi,moon,get sceneRT(){return sceneRT},matComp,GFX,instV,TER,get envTex(){return envTex},get fishMesh(){return fishMesh},get terrainShader(){return terrainShader}};
 loop();
 </script>
 </body>

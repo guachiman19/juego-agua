@@ -10,6 +10,10 @@ Abrir `index.html` en cualquier navegador moderno. Sin dependencias de build, es
 
 Versión retro del jardín japonés en `8bit/`: toca el agua de arriba para lanzar barquitos de papel que bajan por 27 rutas de arroyos, cascadas, puentes, túnel, tobogán de bambú y remolino hasta los estanques. Compuertas tocables, pala para cavar canales, modo noche con farolillos, música chiptune y misiones. Staging: https://guachiman19.github.io/juego-agua/8bit/
 
+## Gráficas hechas en Blender (v15, rama `graficos-blender`)
+
+Modelos y texturas fabricados en Blender (`blender/juego/`) y cargados por el juego desde `assets/`: rocas con musgo horneadas, linterna de piedra (tōrō), pinos, cerezos en flor, arbustos podados, helechos, bambú, matas de pasto y carpas koi; terreno con texturas reales (pasto y musgo, arena, nieve, grava rastrillada con surcos, roca con liquen, guijarros en el lecho del río) y luz ambiental de un jardín japonés (HDRI). Casilla "Gráficas Blender" en el panel (o `?graficos=clasico`) para comparar con el aspecto anterior. Prueba: https://raw.githack.com/guachiman19/juego-agua/graficos-blender/index.html
+
 ## Características
 
 - Simulación de agua en tiempo real (modelo de tuberías / shallow water) sobre malla de 256x256
