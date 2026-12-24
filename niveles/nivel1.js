@@ -24,7 +24,7 @@ const RACEWAY=[[1,-16,9.2],[1,14,7.4],[-4,30,4.9],[-13,46,1]];
 const ROUTE1=[[-35,-24],[-30,-12],[-22,-2],[-13,-1],[-6,-8],[0,-15]];
 const ROUTE2=[[[11,-5],[20,-13],[29,-19]],[[11,-3],[30,-3],[52,1]],[[11,-3],[18,7],[27,22]]];
 const DIG={hw:1.5,dep:1.35,slope:.015,maxCut:3.6};
-const BUDGET=640,STAR_DIRT=500;
+const BUDGET=640,STAR_DIRT=520;
 /* sim: 120 pasos por segundo real */
 const GATE_Q=.2,LIFT=.62,Q_MIN=2.2,Q_FULL=11;
 

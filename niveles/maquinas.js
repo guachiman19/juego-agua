@@ -74,6 +74,8 @@ export async function loadMachines(T,mach){
  const ld=new GLTFLoader(),base=new URL('../assets/modelos/',import.meta.url).href;
  const put=async(file,g,names)=>{
   const s=(await ld.loadAsync(base+file)).scene;
+  /* el juego trabaja sin gestion de color (salvo ?color=fisico): el GLB trae el color lineal y hay que devolverlo a sRGB */
+  if(!T.ColorManagement.enabled){const ya=new Set();s.traverse(o=>{if(o.isMesh&&!ya.has(o.material)){ya.add(o.material);o.material.color.convertLinearToSRGB()}})}
   for(const n of names){const src=s.getObjectByName(n);if(!src)throw new Error(file+' sin '+n);
    src.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true}});
    const dst=g.userData[n];dst.clear();dst.add(...src.children.length&&!src.isMesh?[...src.children]:[src])}
