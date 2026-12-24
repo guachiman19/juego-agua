@@ -4,7 +4,11 @@ Simulador interactivo de flujos de agua en 3D. Un manantial nace en la cima de u
 
 ## Jugar
 
-Abrir `index.html` en cualquier navegador moderno. Sin dependencias de build, es un único archivo HTML con Three.js.
+Abrir `index.html` en cualquier navegador moderno. Sin dependencias de build. El nivel, los modelos y las texturas necesitan un servidor web (por ejemplo `python -m http.server`).
+
+## Nivel 1 · El molino dormido (v16, rama `nivel-1`)
+
+Abre la compuerta, cava un canal hasta la noria y lleva el agua que sube la rueda a tres jardines secos. Se entra con el botón "Jugar nivel 1" o con `?nivel=1`. Arrastra para cavar; con el botón derecho o dos dedos giras la vista. La noria y la compuerta están modeladas en 3D Builds.
 
 ## Jardín 8-bit
 

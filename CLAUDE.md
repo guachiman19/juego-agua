@@ -6,7 +6,22 @@ Contexto para Claude Chat, Claude Code, Claude Cowork y Claude for Chrome. Mante
 
 "Nacimiento": juego 3D en un solo archivo HTML (`index.html`) que simula flujos de agua desde un manantial en la cima de una montaña. El agua erosiona el terreno y forma ríos, cascadas, lagos y jardines japoneses. Proyecto de Jaime (jaimedorado@gmail.com). Idioma: español.
 
-## Estado actual: v15 en la rama `graficos-blender` (2026-12-16), sobre v14. `main` y GitHub Pages siguen en v13
+## Estado actual: v16 en la rama `nivel-1` (2026-12-24), sobre v15. `main` y GitHub Pages siguen en v13
+
+- v16 (pedido de Jaime: mejor jugabilidad, graficas e interaccion con el nuevo modelo, y usar 3D Builds si ayuda): primer nivel con objetivos, "El molino dormido". Primero jugabilidad e interaccion; la mejora grafica del agua queda para despues.
+  - Staging: https://raw.githack.com/guachiman19/juego-agua/nivel-1/index.html?nivel=1 (sin `?nivel=1` abre el modo libre; el boton "Jugar nivel 1" del panel entra al nivel).
+  - Bucle: arrastrar la compuerta -> cavar un canal rodeando la loma -> la rueda gira segun el caudal REAL de la simulacion -> con fuerza (omega > .62) sube agua a la terraza seca -> cavar hasta los 3 jardines, que florecen. Estrellas: 3 jardines, 520 de tierra o menos, estanque de carpas lleno.
+  - Archivos: `niveles/nivel1.js` (terreno, pala, sim, progreso), `hud.js`, `sonido.js` (WebAudio, silencio en `nac_mudo`), `maquinas.js` (version simple + carga de GLB). `index.html` solo tiene ganchos: `LV` (null en modo libre), objeto `API` y `startLevel()`, que guarda y restaura el mundo libre.
+  - Maquinas hechas en 3D Builds (https://claude.ai/artifact/PjrW4TDo4Z42z21rQLpp9y, privado de Jaime): exportar mallas y convertir con `node herramientas/stl_a_glb.mjs mallas.json assets/modelos`. Nodos: noria.glb `rueda`,`fija`; compuerta.glb `fija`,`hoja`,`volante`. 1 unidad = 500 mm. Es un concepto para el juego, no una maquina para construir. Si los GLB fallan, queda la version simple.
+  - Sin gestion de color (modo por defecto) los colores de un GLB sin textura hay que pasarlos de lineal a sRGB (`convertLinearToSRGB`), o salen oscuros y rojizos.
+  - Sim: las celdas secas se saltan y `Math.sqrt` reemplaza a `hypot`: paso de ~4 ms a ~1.5 ms. En modo libre el resultado es identico a v15 (agua, terreno y velocidad, 3 escenarios tras 300 pasos con semilla fija).
+  - `gateH` se sella DESPUES de `onWorldRebuilt()`, que lo limpia. En el nivel no corre `relaxSlopes` y la difusion no sube muros.
+  - Dos dedos ahora tambien giran la camara (en todo el juego).
+  - Medir fps: con el panel del navegador oculto el contador marca 1 a 7 fps y no sirve. Chrome `--headless=new --use-angle=d3d11` con puerto de depuracion usa la GPU real.
+  - Medido en el portatil de Jaime (AMD Radeon integrada, 1350x673): 40 a 57 fps, calidad automatica en baja.
+  - Pendiente: probar en un telefono real, mejora grafica del agua, mas niveles.
+
+## Historial v15 (2026-12-16) en la rama `graficos-blender`, sobre v14
 
 - v15 (pedido de Jaime: "quiero hacer un juego y crei que blender me ayudaria a hacer las graficas mas realistas" -> Opcion A aprobada: el juego sigue en Three.js y Blender fabrica las graficas; fase 1 = HDRI + modelos reales + texturas del terreno):
   - Staging de la rama: https://raw.githack.com/guachiman19/juego-agua/graficos-blender/index.html (comparar con `?graficos=clasico` o la casilla "Graficas Blender" del panel, que recarga y conserva el mundo como "Luz fisica").
