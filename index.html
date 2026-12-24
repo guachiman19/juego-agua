@@ -43,7 +43,10 @@
  #campad button{width:38px;height:38px;border-radius:10px;font-size:16px;padding:0;touch-action:none;user-select:none;-webkit-user-select:none}
  #campad button:active{background:rgba(77,216,255,.22);border-color:var(--acc)}
  #campad .cpLbl{font-size:9px;text-align:center;opacity:.55;letter-spacing:.08em;margin-top:1px}
+ body.nivel #panel,body.nivel #pbtn,body.nivel #hint,body.nivel #campad{display:none}
+ body.nivel #stats{top:auto;bottom:10px;right:10px;font-size:10px;padding:4px 9px;opacity:.55}body.nivel #stVol,body.nivel #stVol+br,body.nivel #stVer{display:none}
  @media(max-width:640px){#panel{width:214px}.tools{grid-template-columns:repeat(3,1fr)}#pbtn{left:240px}#pbtn.off{left:12px}}
+#bNivel{display:block;width:100%;margin-top:4px;padding:9px 8px;font-size:12px;font-weight:600;border-color:#f2a7bd;background:rgba(242,167,189,.16);color:#ffdbe5}#bNivel:hover{background:rgba(242,167,189,.3)}
 #b8bit{display:block;margin-top:7px;padding:7px 8px;border-radius:9px;border:1px solid #f8b800;background:rgba(248,184,0,.12);color:#f8d878;font-size:11px;font-weight:600;text-align:center;text-decoration:none;letter-spacing:.2px}#b8bit:hover{background:rgba(248,184,0,.25)}
 </style>
 </head>
@@ -52,6 +55,7 @@
 <div id="panel">
  <h1>💧 Nacimiento</h1>
  <div class="sub">Esculpe la montaña y guía el agua</div>
+ <button id="bNivel" title="Nivel 1: gira la rueda y devuelve el agua a los jardines">🌸 Jugar nivel 1 · El molino dormido</button>
  <div class="sec">Escenarios</div>
  <div class="presets">
   <button data-p="montana" class="sel">⛰️ Montaña</button>
@@ -155,6 +159,8 @@ if(LIN){const FM='gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor 
 const GLSLC=LIN?
  'vec3 toLin(vec3 c){c=max(c,0.);return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}\nvec3 toDisp(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}\n':
  'vec3 toLin(vec3 c){return c;}\nvec3 toDisp(vec3 c){return c;}\n';
+/* v16: nivel con objetivos (niveles/nivel1.js). LV es null en modo libre y entonces nada del juego cambia */
+let LV=null;
 /* ================= NÚCLEO ================= */
 const N=256, WORLD=220, CELL=WORLD/(N-1), CA=CELL*CELL, NN=N*N;
 const terrain=new Float32Array(NN), water=new Float32Array(NN), sed=new Float32Array(NN), sedT=new Float32Array(NN);
@@ -1403,6 +1409,7 @@ function simStep(){
   water[k-1]+=rr*.2;water[k+1]+=rr*.2;water[k-N]+=rr*.2;water[k+N]+=rr*.2;
  }
  if(P.rain){for(let k=0;k<NN;k++)water[k]+=0.016*dt}
+ if(LV)LV.sim(dt);
  for(const d of ducts){
   const ka=idx(d.ai,d.aj),kb=idx(d.bi,d.bj);
   const sa=terrain[ka]+water[ka],sb=terrain[kb]+water[kb];
@@ -1412,6 +1419,7 @@ function simStep(){
   }
  }
  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=idx(i,j);
+  if(water[k]===0){fL[k]=fR[k]=fT[k]=fB[k]=0;continue}/* v16: celda seca = sin salida. Mismo resultado, sin recorrer todo el mapa seco */
   const hk=terrain[k]+gateH[k]+water[k];
   const l=i>0?hk-(terrain[k-1]+gateH[k-1]+water[k-1]):water[k]+3;
   const r=i<N-1?hk-(terrain[k+1]+gateH[k+1]+water[k+1]):water[k]+3;
@@ -1424,6 +1432,7 @@ function simStep(){
  }
  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=idx(i,j);
   const inF=(i>0?fR[k-1]:0)+(i<N-1?fL[k+1]:0)+(j>0?fB[k-N]:0)+(j<N-1?fT[k+N]:0);
+  if(inF===0&&water[k]===0){vX[k]=vY[k]=spd[k]=0;wet[k]*=0.9965;continue}
   const outF=fL[k]+fR[k]+fT[k]+fB[k];
   let w=water[k]+dt*(inF-outF)/CA;
   w*=hard[k]?0.99985:((biome[k]===1||biome[k]===4)?0.9975:0.9993); /* acequias: casi sin evaporacion */
@@ -1432,7 +1441,7 @@ function simStep(){
   const dwx=((i>0?fR[k-1]:0)-fL[k]+fR[k]-(i<N-1?fL[k+1]:0))*.5;
   const dwy=((j>0?fB[k-N]:0)-fT[k]+fB[k]-(j<N-1?fT[k+N]:0))*.5;
   vX[k]=clamp(dwx/(CELL*dm),-14,14);vY[k]=clamp(dwy/(CELL*dm),-14,14);
-  spd[k]=Math.hypot(vX[k],vY[k]);
+  spd[k]=Math.sqrt(vX[k]*vX[k]+vY[k]*vY[k]);
   wet[k]=Math.max(wet[k]*0.9965,Math.min(1,water[k]*2.5));
  }
  /* difusion CONSERVATIVA: lo que sale de una celda siempre cae en una vecina.
@@ -1441,6 +1450,13 @@ function simStep(){
  for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++){const k=idx(i,j);
   const w=water[k];
   if(w<1e-4){wTmp[k]+=w;continue}
+  if(LV){/* en el nivel la difusion no sube muros ni atraviesa la compuerta: solo cae hacia superficies mas bajas */
+   const sf=terrain[k]+gateH[k]+w,g2=w*0.03;let q2=w;
+   if(terrain[k-1]+gateH[k-1]+water[k-1]<sf){wTmp[k-1]+=g2;q2-=g2}
+   if(terrain[k+1]+gateH[k+1]+water[k+1]<sf){wTmp[k+1]+=g2;q2-=g2}
+   if(terrain[k-N]+gateH[k-N]+water[k-N]<sf){wTmp[k-N]+=g2;q2-=g2}
+   if(terrain[k+N]+gateH[k+N]+water[k+N]<sf){wTmp[k+N]+=g2;q2-=g2}
+   wTmp[k]+=q2;continue}
   wTmp[k]+=w*0.88;
   const g=w*0.03;
   wTmp[k-1]+=g;wTmp[k+1]+=g;wTmp[k-N]+=g;wTmp[k+N]+=g;
@@ -1448,7 +1464,7 @@ function simStep(){
  for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++){const k=idx(i,j);water[k]=wTmp[k]}
  eroTick++;
  if(P.erosion&&(eroTick&1))erode(dt*2);
- if((eroTick&3)===0)relaxSlopes();
+ if((eroTick&3)===0&&!LV)relaxSlopes();
 }
 function relaxSlopes(){
  for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++){const k=idx(i,j);
@@ -1676,7 +1692,7 @@ function camApply(){
 /* ================= ENTRADA ================= */
 const ray=new THREE.Raycaster(),mVec=new THREE.Vector2();
 let painting=false,lastHit=null,mode=null,px=0,py=0,strokeUndo=false;
-const ptrs=new Map();let pinchD=0;
+const ptrs=new Map();let pinchD=0,pinchX=0,pinchY=0;
 function hitTerrain(ev){
  const r=renderer.domElement.getBoundingClientRect();
  mVec.x=((ev.clientX-r.left)/r.width)*2-1;mVec.y=-((ev.clientY-r.top)/r.height)*2+1;
@@ -1924,11 +1940,12 @@ function onDown(ev){
  ev.preventDefault();
  if(renderer.domElement.setPointerCapture)try{renderer.domElement.setPointerCapture(ev.pointerId)}catch(e){}
  ptrs.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
- if(ptrs.size===2){const a=[...ptrs.values()];pinchD=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);mode='pinch';painting=false;return}
+ if(ptrs.size===2){const a=[...ptrs.values()];pinchD=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);pinchX=(a[0].x+a[1].x)/2;pinchY=(a[0].y+a[1].y)/2;if(LV)LV.cancel();mode='pinch';painting=false;return}
  px=ev.clientX;py=ev.clientY;
  if(ev.button===2){mode='rot';return}
  if(ev.button===1||ev.shiftKey){mode='pan';return}
  if(ev.button===0){
+  if(LV){mode=LV.down(ev)?'nivel':'rot';return}
   if(P.tool==='mirar'){mode='rot';return}
   if(P.tool==='canal'){const p=hitTerrain(ev);if(p){mode='canal';canalPts=[p];updateCanalLine()}return}
   const p=hitTerrain(ev);
@@ -1940,8 +1957,12 @@ function onMove(ev){
  if(ptrs.has(ev.pointerId))ptrs.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
  if(mode==='pinch'&&ptrs.size===2){
   const a=[...ptrs.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
-  camG.rad=clamp(camG.rad*pinchD/Math.max(d,1),7,340);pinchD=d;return;
+  camG.rad=clamp(camG.rad*pinchD/Math.max(d,1),7,340);pinchD=d;
+  /* v16: dos dedos tambien giran la camara, asi se puede orbitar sin soltar la herramienta */
+  const mx=(a[0].x+a[1].x)/2,my=(a[0].y+a[1].y)/2;
+  camG.th-=(mx-pinchX)*.0052;camG.ph=clamp(camG.ph-(my-pinchY)*.0042,.12,1.5);pinchX=mx;pinchY=my;return;
  }
+ if(LV&&(mode==='nivel'||mode===null)){LV.move(ev,mode==='nivel');if(mode==='nivel')return}
  const dx=ev.clientX-px,dy=ev.clientY-py;px=ev.clientX;py=ev.clientY;
  if(mode==='rot'){camG.th-=dx*.0052;camG.ph=clamp(camG.ph-dy*.0042,.12,1.5)}
  else if(mode==='pan'){
@@ -1955,6 +1976,7 @@ function onMove(ev){
 }
 function onUp(ev){
  ptrs.delete(ev.pointerId);
+ if(mode==='nivel'){mode=null;LV&&LV.up(ev);return}
  if(mode==='pinch'&&ptrs.size<2)mode=null;
  if(mode==='paint'){painting=false;mode=null;syncGrass()}
  else if(mode==='canal'){mode=null;commitCanal()}
@@ -2184,7 +2206,7 @@ function bindUI(){
  });
  $('bPhoto').addEventListener('click',photoMode);
  window.addEventListener('keydown',e=>{
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();doUndo();return}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();if(LV)LV.undo();else doUndo();return}
   if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){photoMode();return}
   if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&camKey(e))e.preventDefault();
  });
@@ -2194,9 +2216,10 @@ function bindUI(){
  cv.addEventListener('pointerdown',onDown);
  window.addEventListener('pointermove',onMove);
  window.addEventListener('pointerup',onUp);
+ window.addEventListener('pointercancel',onUp);
  cv.addEventListener('wheel',e=>{e.preventDefault();camG.rad=clamp(camG.rad*Math.exp(e.deltaY*.0011),7,340)},{passive:false});
  cv.addEventListener('contextmenu',e=>e.preventDefault());
- cv.addEventListener('dblclick',e=>{const p=hitTerrain(e);if(p){camG.tx=clamp(p.x,-130,130);camG.ty=p.y+2;camG.tz=clamp(p.z,-130,130);camG.rad=Math.max(20,camG.rad*.55)}});
+ cv.addEventListener('dblclick',e=>{if(LV)return;const p=hitTerrain(e);if(p){camG.tx=clamp(p.x,-130,130);camG.ty=p.y+2;camG.tz=clamp(p.z,-130,130);camG.rad=Math.max(20,camG.rad*.55)}});
  window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);resizePost(innerWidth,innerHeight)});
  applyDayTime();
 }
@@ -2210,10 +2233,11 @@ function loop(){
  fpsA=1/Math.max(dtAvg,1e-3);
  let dtr=Math.min(dtRaw,.05);
  uT+=dtr;
- const steps=P.paused?0:Math.round(2*P.speed);
+ const steps=P.paused?0:(LV?LV.steps(dtr):Math.round(2*P.speed));
  for(let q=0;q<steps;q++)simStep();
  applyBrush(dtr);
  animateStructures(dtr);
+ if(LV)LV.frame(dtr);
  updateFish(dtr);
  if(P.cycle){
   dayTime=(dayTime+dtr/150)%1;
@@ -2241,7 +2265,7 @@ function loop(){
   if(P.sound&&gnode)gnode.gain.setTargetAtTime(Math.min(.2,(asp/Math.max(c,1))*.09),actx.currentTime,.3);
  }
  autosaveT+=dtr;
- if(autosaveT>25){autosaveT=0;try{localStorage.setItem('nacimiento_v2',serializeGame())}catch(e){}}
+ if(autosaveT>25&&!LV){autosaveT=0;try{localStorage.setItem('nacimiento_v2',serializeGame())}catch(e){}}
  waterMesh.material.uniforms.uT.value=uT;
  if(terrainShader)terrainShader.uniforms.uTime.value=uT;
  applyCamHold(Math.min(dtRaw,.12));
@@ -2354,10 +2378,37 @@ try{const rh=sessionStorage.getItem('nac_restore');if(rh!==null){sessionStorage.
  const msg=sessionStorage.getItem('nac_msg');sessionStorage.removeItem('nac_msg');
  if(sv&&restoreGame(JSON.parse(sv)))document.getElementById('hint').textContent=msg||(LIN?'Luz física activada. Tu mundo se mantiene.':'Luz clásica activada. Tu mundo se mantiene.');
  dayTime=+rh||dayTime;document.getElementById('sHour').value=Math.round(dayTime*240);document.getElementById('vHour').textContent=Math.floor(dayTime*24)+'h';applyDayTime()}}catch(e){}
+/* ================= v16: NIVELES ================= */
+const API={THREE,N,WORLD,CELL,CA,NN,idx,clamp,smoothstep01,fbm,hash2,terrain,water,sed,sedT,fL,fR,fT,fB,vX,vY,wet,spd,wTmp,wVis,gateH,biome,hard,P,camG,cam,scene,
+ get camera(){return camera},get dayTime(){return dayTime},setDay(d){dayTime=d;const h=document.getElementById('sHour');h.value=Math.round(d*240);document.getElementById('vHour').textContent=Math.floor(d*24)+'h';applyDayTime()},
+ get sources(){return sources},set sources(v){sources=v},get objects(){return objects},set objects(v){objects=v},
+ setPending(v){structuresPending=v},clearDucts(){ducts.length=0},linVC,mergeGeo,fixGlbMat,
+ terrainHeightAt,updateTerrainMesh,colorRows,rebuildObjects,onWorldRebuilt,syncGrass,scatterGrass,spawnFish,spawnFoam,simStep,GFX_ON,LIN,
+ cutGrass(x,z,r){const n=grassPts.length;grassPts=grassPts.filter(g=>Math.hypot(g.x-x,g.z-z)>r);return grassPts.length<n},get uT(){return uT}};
+let nivelBusy=false;
+async function startLevel(){
+ if(nivelBusy||LV)return;nivelBusy=true;
+ try{
+  const m=await import('./niveles/nivel1.js');
+  try{localStorage.setItem('nacimiento_v2',serializeGame())}catch(e){}
+  const prev={preset:currentPreset,world:serializeGame(),day:dayTime,ero:P.erosion,rain:P.rain,cycle:P.cycle,paused:P.paused,tool:P.tool,flow:P.flow};
+  P.erosion=false;P.rain=false;P.cycle=false;P.paused=false;P.flow=1;undoStack=[];
+  document.body.classList.add('nivel');
+  LV=m.createLevel(API,()=>{
+   LV=null;document.body.classList.remove('nivel');gateH.fill(0);
+   P.erosion=prev.ero;P.rain=prev.rain;P.cycle=prev.cycle;P.paused=prev.paused;P.flow=prev.flow;
+   restoreGame(JSON.parse(prev.world));API.setDay(prev.day);camHome();
+  });
+  LV.start();
+ }catch(e){LV=null;document.body.classList.remove('nivel');console.error(e);document.getElementById('hint').textContent='No se pudo abrir el nivel. Revisa la conexión y vuelve a intentarlo.'}
+ nivelBusy=false;
+}
+document.getElementById('bNivel').addEventListener('click',startLevel);
+if(/[?&]nivel=1/.test(location.search))startLevel();
 document.getElementById('stVer').textContent='three r'+THREE.REVISION+(LIN?' · luz física':'');
 loadGfx();
 /* ganchos para pruebas automaticas (solo con ?debug) */
-if(/[?&]debug/.test(location.search))window.__nac={camG,cam,P,water,terrain,spd,wet,vX,vY,get sources(){return sources},get objects(){return objects},applyPreset,onWorldRebuilt,setQuality,camHome,photoMode,renderFrame,simStep,terrainHeightAt,
+if(/[?&]debug/.test(location.search))window.__nac={API,startLevel,updateWaterMesh,foamUpdate,updateTerrainMesh,updateTerrainColorsStripe,get LV(){return LV},camG,cam,P,water,terrain,spd,wet,vX,vY,get sources(){return sources},get objects(){return objects},applyPreset,onWorldRebuilt,setQuality,camHome,photoMode,renderFrame,simStep,terrainHeightAt,
  setHour:h=>{dayTime=h/24;applyDayTime()},get frame(){return frame},get foamN(){return foam.length},renderer,scene,THREE,LIN,sun,hemi,moon,get sceneRT(){return sceneRT},matComp,GFX,instV,TER,get envTex(){return envTex},get fishMesh(){return fishMesh},get terrainShader(){return terrainShader}};
 loop();
 </script>
