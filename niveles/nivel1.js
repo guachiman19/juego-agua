@@ -16,14 +16,15 @@ const GARDENS=[
  {x:30,z:-20,name:'Jardín de los cerezos'},
  {x:54,z:2,name:'Jardín de los pinos'},
  {x:28,z:24,name:'Jardín del bambú'}];
+const MILL={x:11.4,z:13};
 const KOI={x:54,z:30,r:7.5};
 const OLD=[[-36,-25,16.2],[-44,-12,14],[-52,4,11.5],[-50,22,8.5],[-40,38,4.5],[-28,52,.9]];
 const RACEWAY=[[1,-16,9.2],[1,14,7.4],[-4,30,4.9],[-13,46,1]];
 /* pistas: recorridos sugeridos que se dibujan al pedir ayuda */
 const ROUTE1=[[-35,-24],[-30,-12],[-22,-2],[-13,-1],[-6,-8],[0,-15]];
-const ROUTE2=[[[11,-5],[20,-13],[29,-19]],[[11,-3],[30,-3],[52,1]],[[11,-3],[17,8],[27,22]]];
-const DIG={hw:1.5,dep:1.35,slope:.02,maxCut:3.6};
-const BUDGET=640,STAR_DIRT=400;
+const ROUTE2=[[[11,-5],[20,-13],[29,-19]],[[11,-3],[30,-3],[52,1]],[[11,-3],[18,7],[27,22]]];
+const DIG={hw:1.5,dep:1.35,slope:.015,maxCut:3.6};
+const BUDGET=640,STAR_DIRT=500;
 /* sim: 120 pasos por segundo real */
 const GATE_Q=.2,LIFT=.62,Q_MIN=2.2,Q_FULL=11;
 
@@ -44,7 +45,7 @@ export function createLevel(A,onExit){
   let west=17-.15*(x+34)-.11*(z+24)+n*1.5;
   west+=6.2*Math.exp(-((x+17)**2/20+(z+17)**2/95));            /* loma entre la poza y la rueda */
   west+=7*Math.exp(-((x+74)**2/420+(z+5)**2/1500));
-  let east=14.6-.045*(x-8)-.03*(z+4)+n*.35;
+  let east=14.6-.022*(x-8)-.008*(z+4)+n*.3;                 /* casi llana: asi el agua se reparte entre los canales */
   const tx=ss((x-4.3)/2.6),tz=ss((58-z)/16),far=ss((x-70)/22);
   east+=far*(5+12*n2);
   let h=west+(Math.max(east,west)-west)*tx*tz;
@@ -82,7 +83,7 @@ export function createLevel(A,onExit){
  }
  /* cauces del nivel: cada celda toma la altura del punto mas cercano del recorrido (lecho liso, sin escalones) */
  function carve(path,hw,dep){
-  const bw=.8,R=hw+bw+1.4;
+  const bw=.8,fo=5,R=hw+bw+fo;                                  /* fo: talud exterior suave */
   for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++){
    const x=wx(i),z=wx(j);let bd=1e9,bh=0;
    for(let q=0;q<path.length-1;q++){
@@ -92,7 +93,7 @@ export function createLevel(A,onExit){
    if(bd>R)continue;
    const k=idx(i,j),top=bh+dep*.92;
    if(bd<hw){terrain[k]=bh+Math.pow(bd/hw,1.9)*dep*.3;bed[k]=1;hard[k]=1}
-   else if(!bed[k]){const f=bd<hw+bw?1:1-ss((bd-hw-bw)/1.4);if(terrain[k]<top)terrain[k]+=(top-terrain[k])*f;if(f===1)hard[k]=1}
+   else if(!bed[k]){const f=bd<hw+bw?1:1-ss((bd-hw-bw)/fo);if(terrain[k]<top)terrain[k]+=(top-terrain[k])*f;if(f===1)hard[k]=1}
   }
  }
  function disc(x,z,r,fn){
@@ -248,6 +249,7 @@ export function createLevel(A,onExit){
    const x=stroke.x+dx,z=stroke.z+dz,k=idx(gi(x),gi(z));
    if(S.used+did*1.1>=BUDGET){why='tierra';break}
    if(gateH[k]>0||Math.hypot(x-TANK.x,z-TANK.z)<13.5){why='muro';break}
+   if(Math.abs(x-MILL.x)<5.2&&Math.abs(z-MILL.z)<4.6){why='casa';break}
    let h=Math.min(stroke.h-DIG.slope*.5,t0[k]-DIG.dep*.62);
    if(bed[k])h=Math.min(h,terrain[k]);
    if(!bed0[k]&&t0[k]-h>DIG.maxCut){why='hondo';break}
@@ -273,7 +275,7 @@ export function createLevel(A,onExit){
    if(terrain[k]>=t0[k]-.02){hard[k]=bed0[k]?1:hard0[k];if(!bed0[k])bed[k]=0}});
   if(r1>=r0){refresh(r0-2,r1+3);snd.dig(.6);if(Math.random()<.5)part('tierra',p.x,A.terrainHeightAt(p.x,p.z)+.6,p.z)}
  }
- const WHY={hondo:'Aquí la tierra está muy alta. Rodea la loma por la parte baja.',tierra:'Se acabó la tierra que puedes mover. Tapa un canal que no uses y la recuperas.',muro:'El dique de la represa no se cava. Usa la compuerta.'};
+ const WHY={hondo:'Aquí la tierra está muy alta. Rodea la loma por la parte baja.',tierra:'Se acabó la tierra que puedes mover. Tapa un canal que no uses y la recuperas.',casa:'No caves debajo del molino. Pasa por un lado.',muro:'El dique de la represa no se cava. Usa la compuerta.'};
  function stepNow(ev){
   setRay(ev);const p=hitGround();if(!p)return;
   if(S.tool==='pala'){
@@ -341,8 +343,8 @@ export function createLevel(A,onExit){
   /* rueda: caudal real que cruza la seccion y agua que suben los cangilones */
   let q=0,w=0;for(const k of cells.race){q+=fB[k];w+=water[k]}
   S.q+=(q-S.q)*.02;
-  const n=S.omega;
-  if(n>.12&&w>.05){const take=Math.min(w*.3,LIFT*n*n*(3-2*n)*dt/CA*2.2);for(const k of cells.race)water[k]-=take*water[k]/w;
+  const n=S.omega*ss((S.omega-.5)/.12);                         /* los cangilones solo suben agua si la rueda va con fuerza */
+  if(n>.05&&w>.05){const take=Math.min(w*.3,LIFT*n*n*(3-2*n)*dt/CA*2.2);for(const k of cells.race)water[k]-=take*water[k]/w;
    for(const k of cells.out)water[k]+=take/cells.out.length}
  }
  function steps(dt){S.acc=Math.min(S.acc+dt*120,4);const n=Math.floor(S.acc);S.acc-=n;return S.paused?0:n}
@@ -357,10 +359,10 @@ export function createLevel(A,onExit){
   const tgt=clamp((S.q-Q_MIN*.35)/(Q_FULL-Q_MIN*.35),0,1);
   S.omega+=(tgt-S.omega)*(1-Math.exp(-dt*(tgt>S.omega?.55:.35)));
   S.ang+=S.omega*1.25*dt;mach.noria.userData.set(S.ang,S.omega);
-  const pour=ss((S.omega-.15)/.4);
+  const pour=ss((S.omega-.5)/.14);
   jetMat.opacity=pour*.62;jet.visible=lam.visible=pour>.02;
   const jw=.35+.65*pour;jet.scale.x=jet.scale.z=jw;lam.scale.z=jw;
-  if(!S.paused)S.time+=dt;
+  if(!S.paused&&!S.won)S.time+=dt;
   /* salpicadura de las palas y del chorro */
   const wy=terrain[cells.race[1]]+water[cells.race[1]];
   if(S.omega>.1&&Math.random()<S.omega*.9)A.spawnFoam(RACE.x+(Math.random()-.5)*2,wy+.2,RACE.z+(Math.random()-.2)*3,(Math.random()-.5)*1.2,.8+Math.random()*1.3*S.omega,.6+Math.random(),.5,1.3);
@@ -394,7 +396,7 @@ export function createLevel(A,onExit){
   if(S.step===0&&S.open>.3)advance(1);
   if(S.step===1&&S.omega>.1)advance(2);
   if(S.step<=2){S.hold=S.omega>.62?S.hold+dt:0;if(S.hold>2)advance(3)}
-  if(S.step===3&&done===3){S.won=true;S.day=1;setTimeout(()=>!dead&&finish(false),2600);snd.win()}
+  if(done===3){S.won=true;S.day=1;setTimeout(()=>!dead&&finish(false),2600);snd.win()}
   hud.gauge(S.omega);hud.gardens(gardens.map(g=>g.life));hud.step(S.step,done);
  }
  function advance(n){if(n<=S.step)return;S.step=n;snd.step();hintT=0;hintPts.count=0}
@@ -409,7 +411,7 @@ export function createLevel(A,onExit){
   const list=[];
   if(S.step===0)list.push({id:'gate',x:GATE.x,y:GATE.y+9.6,z:GATE.z,t:'Arrastra hacia arriba',k:'go'});
   if(S.step===1){list.push({id:'pool',x:-36,y:19.2,z:-22.5,t:'Empieza a cavar aquí',k:'go'});list.push({id:'race',x:1,y:13,z:-16,t:'Llega hasta aquí',k:'go'})}
-  if(S.step===2&&S.omega<.6)list.push({id:'old',x:-41,y:18,z:-17,t:S.open<.8?'Abre más la compuerta':'Aquí se escapa agua: échale tierra',k:'go'});
+  if(S.step===2&&S.omega<.6)list.push({id:'old',x:-41,y:18,z:-17,t:S.open<.8?'Abre más la compuerta':'Échale tierra aquí',k:'go'});
   if(S.step>=3&&!gardens.some(g=>g.life>.02))list.push({id:'out',x:OUT.x+1,y:18.2,z:OUT.z,t:'Cava desde esta poza',k:'go'});
   if(S.step>=2)gardens.forEach((g,n)=>{if(!g.done)list.push({id:'g'+n,x:g.x,y:g.rim+3,z:g.z,p:g.life,k:'ring',t:g.name})});
   if(S.won&&!S.koiDone)list.push({id:'koi',x:KOI.x,y:KOI.rim+3,z:KOI.z,p:clamp(S.koi/.75,0,1),k:'ring',t:'Estanque de carpas'});
@@ -424,8 +426,7 @@ export function createLevel(A,onExit){
   hintPts.count=Math.min(200,r.length);hintPts.instanceMatrix.needsUpdate=true;hintT=7;
  }
  function home(){
-  const tall=innerHeight>innerWidth;
-  Object.assign(camG,{th:.12,ph:.82,rad:tall?165:112,tx:2,tz:2,hOff:0});
+  Object.assign(camG,{th:.12,ph:.82,rad:clamp(118/(innerWidth/innerHeight),innerHeight<480?132:112,265),tx:innerHeight>innerWidth?7:2,tz:innerHeight<480?7:2,hOff:0});
  }
  function setTool(t){S.tool=t;ring.visible=false;hud.tool(t)}
  function keys(e){
@@ -453,8 +454,8 @@ export function createLevel(A,onExit){
   mach.noria.userData.trough(ox-RACE.x,ot-y);
   lam.position.set((top.x+RACE.x+ox)/2,(y+top.y+ot)/2+.26,RACE.z);lam.scale.x=Math.hypot(ox-top.x-RACE.x,y+top.y-ot);lam.rotation.z=-Math.atan2(y+top.y-ot,ox-top.x-RACE.x);
   jet.scale.y=ot-OUT.rim+.9;jet.position.set(ox+.15,ot-jet.scale.y/2+.2,RACE.z);
-  mill.position.set(13.2,A.terrainHeightAt(13.2,5)-.15,5);
-  A.cutGrass(13,5,5);A.syncGrass();
+  mill.position.set(MILL.x,A.terrainHeightAt(MILL.x,MILL.z)-.15,MILL.z);
+  A.cutGrass(MILL.x,MILL.z,5);A.syncGrass();
   hud.canUndo(false);hud.closeWin();setTool('pala');refresh(0,N);
   Object.assign(camG,{th:-.35,ph:1.12,rad:34,tx:4,tz:-3,hOff:0});Object.assign(cam,{th:-.6,ph:1.15,rad:46,tx:4,tz:-3,ty:14});camG.ty=14;
   S.intro=2.6;

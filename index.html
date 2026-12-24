@@ -2386,11 +2386,12 @@ const API={THREE,N,WORLD,CELL,CA,NN,idx,clamp,smoothstep01,fbm,hash2,terrain,wat
  terrainHeightAt,updateTerrainMesh,colorRows,rebuildObjects,onWorldRebuilt,syncGrass,scatterGrass,spawnFish,spawnFoam,simStep,GFX_ON,LIN,
  cutGrass(x,z,r){const n=grassPts.length;grassPts=grassPts.filter(g=>Math.hypot(g.x-x,g.z-z)>r);return grassPts.length<n},get uT(){return uT}};
 let nivelBusy=false;
-async function startLevel(){
+async function startLevel(e){
  if(nivelBusy||LV)return;nivelBusy=true;
  try{
   const m=await import('./niveles/nivel1.js');
-  try{localStorage.setItem('nacimiento_v2',serializeGame())}catch(e){}
+  /* desde el boton se guarda el mundo libre; con ?nivel=1 no, para no pisar un guardado anterior con la montaña inicial */
+  if(e)try{localStorage.setItem('nacimiento_v2',serializeGame())}catch(e){}
   const prev={preset:currentPreset,world:serializeGame(),day:dayTime,ero:P.erosion,rain:P.rain,cycle:P.cycle,paused:P.paused,tool:P.tool,flow:P.flow};
   P.erosion=false;P.rain=false;P.cycle=false;P.paused=false;P.flow=1;undoStack=[];
   document.body.classList.add('nivel');

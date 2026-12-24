@@ -46,7 +46,8 @@ const CSS=`
 #nv .row{display:flex;gap:8px;margin-top:14px}
 #nv .row button{flex:1;min-height:46px;border-radius:11px;font-size:14px;font-weight:600;background:transparent;border:1px solid rgba(42,38,32,.28);color:#2a2620}
 #nv .row button.main{background:#2a2620;color:#fbf3e2;border-color:#2a2620}
-@media(max-width:640px){#nv .dock{gap:4px;padding:6px;border-radius:16px}#nv .tool{width:62px;height:58px;font-size:12px}#nv .meters{width:112px;padding:0 4px 0 8px}#nv .goal{padding:8px 12px 10px}#nv .goal b{font-size:15px}#nv .goal p{font-size:12.5px}#nv .ic{width:44px;height:44px}body.nivel #stats{display:none}}
+@media(max-height:480px){#nv .goal{padding:6px 14px 8px}#nv .goal b{font-size:15px}#nv .goal p{font-size:12px}#nv .dock{padding:5px;border-radius:14px}#nv .tool{height:50px;font-size:12px}#nv .ic{width:42px;height:42px}}
+@media(max-width:640px){#nv .dock{gap:4px;padding:6px;border-radius:16px}#nv .tool{width:62px;height:58px;font-size:12px}#nv .meters{width:118px;font-size:11px;white-space:nowrap;padding:0 4px 0 8px}#nv .goal{padding:8px 12px 10px}#nv .goal b{font-size:15px}#nv .goal p{font-size:12.5px}#nv .ic{width:44px;height:44px}body.nivel #stats{display:none}}
 @media(prefers-reduced-motion:reduce){#nv *{animation:none!important;transition:none!important}}
 `;
 const I={
@@ -98,8 +99,8 @@ export function createHud(on){
   toast(t){const e=$('.toast');e.textContent=t;e.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('on'),3200)},
   marks(list){const seen=new Set();for(const m of list){seen.add(m.id);let e=pool.get(m.id);
     if(!e){e=document.createElement('div');e.className='mk';e.innerHTML=m.k==='ring'?`<div class="ring" title="${m.t}">${I.flor}</div>`:'<div class="go"></div>';mks.appendChild(e);pool.set(m.id,e)}
-    e.style.display=m.vis?'':'none';e.style.transform=`translate(${m.sx.toFixed(1)}px,${m.sy.toFixed(1)}px)`;
-    if(m.k==='ring')e.firstChild.style.setProperty('--p',m.p.toFixed(3));else if(e.firstChild.textContent!==m.t)e.firstChild.textContent=m.t}
+    e.style.display=m.vis?'':'none';if(m.k==='go'&&(e._t!==m.t||!e._w)){e._t=e.firstChild.textContent=m.t;e._w=e.firstChild.offsetWidth/2+8}e.style.transform=`translate(${(m.k==='go'?Math.max(e._w,Math.min(innerWidth-e._w,m.sx)):m.sx).toFixed(1)}px,${m.sy.toFixed(1)}px)`;
+    if(m.k==='ring')e.firstChild.style.setProperty('--p',m.p.toFixed(3))}
    for(const [id,e] of pool)if(!seen.has(id)){e.remove();pool.delete(id)}},
   win(r){const li=(ok,t)=>`<li class="${ok?'ok':''}">${I.star}<span>${t}</span></li>`,mm=Math.floor(r.time/60),s=Math.round(r.time%60);
    $('.card>p').textContent=`Tiempo ${mm}:${String(s).padStart(2,'0')}`;
